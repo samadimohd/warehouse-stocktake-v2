@@ -48,7 +48,7 @@
   function findInCatalog(catalog, code) {
     const c = clean(code);
     if (!c || !Array.isArray(catalog)) return null;
-    const exact = catalog.find(e => clean(e.code) === c);
+    const exact = catalog.find(e => clean(e.code) === c) || catalog.find(e => e.barcode && clean(e.barcode) === c);
     if (exact) return exact;
     const stripped = stripLeadingZeros(c);
     return catalog.find(e => stripLeadingZeros(e.code) === stripped) || null;
@@ -63,8 +63,9 @@
     return [...new Set(dups)];
   }
   const HEADER_ALIASES = {
-    code: ['code', 'barcode', 'item code', 'sku', 'الكود', 'كود', 'كود المادة', 'الباركود', 'باركود', 'رقم المادة', 'رمز المادة'],
-    name: ['name', 'item name', 'description', 'الاسم', 'اسم', 'اسم المادة', 'الوصف', 'بيان المادة', 'المادة'],
+    code: ['code', 'item code', 'sku', 'الكود', 'كود', 'كود المادة', 'رقم المادة', 'رمز المادة', 'رقم الصنف', 'كود الصنف', 'رمز الصنف', 'item no', 'item number'],
+    barcode: ['barcode', 'ean', 'الباركود', 'باركود', 'رقم الباركود', 'باركود المادة', 'باركود الصنف'],
+    name: ['name', 'item name', 'description', 'الاسم', 'اسم', 'اسم المادة', 'الوصف', 'بيان المادة', 'المادة', 'اسم الصنف', 'وصف الصنف', 'البيان', 'الصنف'],
     unit: ['unit', 'uom', 'الوحدة', 'وحده', 'وحدة'],
     bookQty: ['book qty', 'book quantity', 'system qty', 'balance', 'الكمية الدفترية', 'الرصيد', 'رصيد', 'الكمية بالنظام', 'الكمية'],
     location: ['location', 'shelf', 'bin', 'الموقع', 'الرف', 'مكان التخزين'],
@@ -77,9 +78,14 @@
       const idx = folded.findIndex(h => aliases.some(a => fold(a) === h));
       if (idx >= 0) out[field] = idx;
     }
-    if (out.code == null) out.code = 0;
+    if (out.code == null) out.code = out.barcode != null ? out.barcode : 0;
     if (out.name == null) out.name = folded.length > 1 ? 1 : 0;
     return out;
+  }
+  // Reports often have title lines above the table: the first row that names both a code and a name column.
+  function findHeaderRow(rows) {
+    const has = (row, field) => row.some(h => HEADER_ALIASES[field].some(a => fold(a) === fold(h)));
+    return Math.max(0, (rows || []).slice(0, 25).findIndex(r => (has(r, 'code') || has(r, 'barcode')) && has(r, 'name')));
   }
   function rowsToCatalog(rows) {
     if (!rows || !rows.length) return { entries: [], duplicates: [], skipped: 0 };
@@ -93,6 +99,7 @@
       if (!code) { skipped++; continue; }
       entries.push({
         code, name,
+        barcode: cols.barcode != null ? clean(r[cols.barcode], LIMITS.codeMax) : '',
         unit: cols.unit != null ? clean(r[cols.unit], 32) : '',
         location: cols.location != null ? clean(r[cols.location], 64) : '',
         bookQty: cols.bookQty != null ? parseQty(r[cols.bookQty]) : null,
@@ -173,6 +180,6 @@
       + '-' + p(d.getHours()) + p(d.getMinutes()) + '.' + String(ext || 'xlsx').replace(/^\./, '');
   }
   return { LIMITS, clean, fold, matchesQuery, parseCodeName, stripLeadingZeros, findInCatalog,
-    findDuplicates, matchColumns, rowsToCatalog, parseCSV, toCSV, parseQty, validateQty, validateItem, stockDiff,
+    findDuplicates, matchColumns, findHeaderRow, rowsToCatalog, parseCSV, toCSV, parseQty, validateQty, validateItem, stockDiff,
     exportFilename };
 });

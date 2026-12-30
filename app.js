@@ -1,7 +1,7 @@
 /* Warehouse Stocktake v2 — vanilla JS. User data is only ever rendered via textContent. */
 (function () {
   'use strict';
-  const { LIMITS, clean, matchesQuery, parseCodeName, findInCatalog, rowsToCatalog, parseCSV, toCSV, validateItem, stockDiff, exportFilename } = window.WSCore;
+  const { LIMITS, clean, matchesQuery, parseCodeName, findInCatalog, findHeaderRow, rowsToCatalog, parseCSV, toCSV, validateItem, stockDiff, exportFilename } = window.WSCore;
   const store = window.WSStore;
   const $ = id => document.getElementById(id);
   const t = key => window.WSI18n.t(state.lang, key);
@@ -11,7 +11,7 @@
     warehouses: [], warehouseId: localStorage.getItem('ws-warehouse') || 'main',
     catalog: [], items: [], editingId: null,
     pendingPhoto: null, photoTouched: false, previewUrl: null, listUrls: [],
-    stream: null, detector: null, scanning: false, lastScan: { code: '', count: 0 },
+    stream: null, decoder: null, scanning: false, lastScan: { code: '', count: 0 },
     undo: null, undoTimer: null, saving: false,
   };
   const scanCanvas = document.createElement('canvas'); // single reused canvas
@@ -61,7 +61,7 @@
     }
     box.hidden = false;
     clearTimeout(state.undoTimer);
-    state.undoTimer = setTimeout(hideToast, 8000);
+    state.undoTimer = setTimeout(hideToast, actionLabel ? 8000 : 4000);
   }
   function hideToast() { $('toast').hidden = true; state.undo = null; }
 
@@ -244,6 +244,7 @@
     $('fCode').value = code;
     const hit = findInCatalog(state.catalog, code);
     if (hit) {
+      $('fCode').value = hit.code; // the scan may have been the material's barcode
       if (hit.name) $('fName').value = hit.name;
       if (hit.unit) $('fUnit').value = hit.unit;
       if (hit.location) $('fLocation').value = hit.location;
@@ -258,19 +259,52 @@
   $('lookupBtn').addEventListener('click', () => lookup($('manualCode').value));
   $('manualCode').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); lookup(e.target.value); } });
 
-  /* ---------- camera scanning (BarcodeDetector) ---------- */
-  async function getDetector() {
-    if (!('BarcodeDetector' in window)) return null;
-    if (!state.detector) state.detector = new window.BarcodeDetector();
-    return state.detector;
+  /* ---------- libraries, loaded on first use ---------- */
+  const libs = {};
+  function lib(name) {
+    return libs[name] || (libs[name] = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/' + name + '.min.js';
+      s.onload = resolve;
+      s.onerror = () => { delete libs[name]; s.remove(); reject(new Error('lib ' + name)); };
+      document.head.appendChild(s);
+    }));
+  }
+
+  /* ---------- barcode reading: built-in reader where it exists, else ZXing (iPhone) ---------- */
+  async function getDecoder() {
+    if (state.decoder) return state.decoder;
+    let native = null;
+    try {
+      const formats = 'BarcodeDetector' in window ? await window.BarcodeDetector.getSupportedFormats() : [];
+      if (formats.includes('code_128') && formats.includes('qr_code')) native = new window.BarcodeDetector({ formats: formats.filter(f => f !== 'unknown') });
+    } catch (err) { /* use ZXing */ }
+    let reader = null;
+    if (!native) {
+      await lib('zxing');
+      const F = window.ZXing.BarcodeFormat, H = window.ZXing.DecodeHintType;
+      reader = new window.ZXing.MultiFormatReader();
+      reader.setHints(new Map([[H.TRY_HARDER, true], [H.POSSIBLE_FORMATS, [F.QR_CODE, F.CODE_128, F.CODE_39, F.CODE_93,
+        F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.ITF, F.CODABAR, F.DATA_MATRIX]]]));
+    }
+    const canvas = document.createElement('canvas');
+    return state.decoder = async (source, w, h, max) => {
+      const k = Math.min(1, max / Math.max(w, h));
+      canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k));
+      canvas.getContext('2d', { willReadFrequently: true }).drawImage(source, 0, 0, canvas.width, canvas.height);
+      if (native) { const found = await native.detect(canvas); return found.length ? found[0].rawValue : ''; }
+      const Z = window.ZXing;
+      try { return reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText(); }
+      catch (err) { return ''; } finally { reader.reset(); }
+    };
   }
   async function startCamera() {
-    const detector = await getDetector().catch(() => null);
-    if (!detector || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const decode = await getDecoder().catch(() => null);
+    if (!decode || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       $('scanStatus').textContent = t('cameraUnsupported'); return;
     }
     try {
-      state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     } catch (err) { $('scanStatus').textContent = t('cameraDenied'); return; }
     const video = $('camera');
     video.srcObject = state.stream;
@@ -278,14 +312,13 @@
     await video.play().catch(() => {});
     $('startCameraBtn').hidden = true; $('stopCameraBtn').hidden = false;
     state.scanning = true; state.lastScan = { code: '', count: 0 };
-    scanLoop(detector, video);
+    scanLoop(decode, video);
   }
-  async function scanLoop(detector, video) {
+  async function scanLoop(decode, video) {
     while (state.scanning && state.stream) {
       try {
-        const codes = await detector.detect(video);
-        if (codes && codes.length) {
-          const value = codes[0].rawValue || '';
+        const value = video.videoWidth ? await decode(video, video.videoWidth, video.videoHeight, 1100) : '';
+        if (value && state.scanning) {
           // Require two consecutive identical reads before accepting.
           if (value === state.lastScan.code) state.lastScan.count++;
           else state.lastScan = { code: value, count: 1 };
@@ -316,18 +349,40 @@
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    const detector = await getDetector().catch(() => null);
-    if (!detector) { $('scanStatus').textContent = t('cameraUnsupported'); return; }
+    const decode = await getDecoder().catch(() => null);
+    if (!decode) { $('scanStatus').textContent = t('cameraUnsupported'); return; }
     try {
       const bitmap = await createImageBitmap(file);
-      const codes = await detector.detect(bitmap);
+      let value = '';
+      for (const max of [1200, 2000, 700]) value = value || await decode(bitmap, bitmap.width, bitmap.height, max);
       bitmap.close && bitmap.close();
-      if (codes && codes.length) lookup(codes[0].rawValue || '');
-      else $('scanStatus').textContent = t('notInCatalog');
+      if (value) lookup(value);
+      else $('scanStatus').textContent = t('noCodeInImage');
     } catch (err) { $('scanStatus').textContent = t('invalidFile'); }
   });
 
   /* ---------- catalog import (size + row limits, duplicate warning) ---------- */
+  // The sheet with the most rows, as text; keeps leading zeros that Excel only shows by format.
+  async function readWorkbook(buffer) {
+    await lib('xlsx');
+    const X = window.XLSX, wb = X.read(buffer, { cellNF: true, cellText: true });
+    let best = [];
+    for (const name of wb.SheetNames) {
+      const sheet = wb.Sheets[name];
+      if (!sheet['!ref']) continue;
+      const g = X.utils.decode_range(sheet['!ref']), rows = [];
+      for (let r = g.s.r; r <= g.e.r; r++) {
+        const row = [];
+        for (let c = g.s.c; c <= Math.min(g.e.c, 80); c++) {
+          const cell = sheet[X.utils.encode_cell({ r, c })];
+          row.push(!cell || cell.v == null ? '' : typeof cell.v === 'number' && /^0\d+$/.test(cell.w || '') ? cell.w : String(cell.v));
+        }
+        if (row.some(v => v.trim() !== '')) rows.push(row);
+      }
+      if (rows.length > best.length) best = rows;
+    }
+    return best;
+  }
   $('catalogFile').addEventListener('change', async e => {
     const file = e.target.files[0];
     e.target.value = '';
@@ -336,10 +391,10 @@
     if (file.size > LIMITS.fileBytes) { status.textContent = t('fileTooBig'); return; }
     try {
       let rows;
-      if (/\.xlsx$/i.test(file.name)) rows = await window.WSXlsx.readXlsx(await file.arrayBuffer());
+      if (/\.xlsx?$/i.test(file.name)) rows = await readWorkbook(await file.arrayBuffer());
       else rows = parseCSV(await file.text());
       if (rows.length > LIMITS.rows) { status.textContent = t('tooManyRows') + ' (' + rows.length + ' > ' + LIMITS.rows + ')'; return; }
-      const { entries, duplicates, skipped } = rowsToCatalog(rows);
+      const { entries, duplicates, skipped } = rowsToCatalog(rows.slice(findHeaderRow(rows)));
       await store.saveCatalog(state.warehouseId, entries);
       state.catalog = entries;
       $('catalogCount').textContent = String(entries.length);
@@ -351,55 +406,62 @@
   });
 
   /* ---------- export ---------- */
-  // Excel gets one extra final column «صورة المادة» where each item's photo is
-  // embedded (anchored to that cell); CSV cannot carry photos and is unchanged.
-  const PHOTO_COL = 11; // 1-based sheet column of «صورة المادة»
-  function exportRows(items, withPhotoColumn) {
+  function exportRows(items) {
     const whName = (state.warehouses.find(w => w.id === state.warehouseId) || {}).name || '';
     const header = ['المستودع', 'الكود', 'اسم المادة', 'العدد المعدود', 'الكمية الدفترية', 'فرق الجرد', 'الوحدة', 'الموقع/الرف', 'ملاحظات', 'يوجد صورة'];
-    if (withPhotoColumn) header.push('صورة المادة');
-    const rows = items.map(i => {
-      const row = [whName, i.code, i.name || '', i.qty,
+    const rows = items.map(i => [whName, i.code, i.name || '', i.qty,
         i.bookQty != null ? i.bookQty : '', stockDiff(i) != null ? stockDiff(i) : '',
-        i.unit || '', i.location || '', i.notes || '', i.hasPhoto ? 'نعم' : 'لا'];
-      if (withPhotoColumn) row.push('');
-      return row;
-    });
+        i.unit || '', i.location || '', i.notes || '', i.hasPhoto ? 'نعم' : 'لا']);
     return [header, ...rows];
   }
-  // Fit the photo inside the «صورة المادة» cell (~120x110px), keeping aspect.
-  async function photoSizePx(blob) {
-    try {
-      const bitmap = await createImageBitmap(blob);
-      const scale = Math.min(120 / bitmap.width, 110 / bitmap.height, 1);
-      const size = { widthPx: Math.max(1, Math.round(bitmap.width * scale)),
-        heightPx: Math.max(1, Math.round(bitmap.height * scale)) };
-      if (bitmap.close) bitmap.close();
-      return size;
-    } catch (err) { return { widthPx: 110, heightPx: 110 }; }
-  }
-  async function collectExportImages(items) {
-    const images = []; let skipped = 0;
-    for (let idx = 0; idx < items.length; idx++) {
-      const item = items[idx];
-      if (!item.hasPhoto) continue;
-      const blob = await store.getPhoto(item.id).catch(() => null);
-      const ext = blob && blob.type === 'image/jpeg' ? 'jpg'
-        : blob && blob.type === 'image/png' ? 'png' : null;
-      if (!blob || !ext) { skipped++; continue; }
-      const size = await photoSizePx(blob);
-      images.push({ row: idx + 2, col: PHOTO_COL, ext,
-        data: new Uint8Array(await blob.arrayBuffer()),
-        widthPx: size.widthPx, heightPx: size.heightPx });
+  // Excel: one row per item with its photo beside the quantity.
+  async function buildWorkbook(items, progress) {
+    await lib('exceljs');
+    const whName = (state.warehouses.find(w => w.id === state.warehouseId) || {}).name || '';
+    const wb = new window.ExcelJS.Workbook();
+    const ws = wb.addWorksheet('الجرد', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+      pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' } });
+    ws.columns = [['م / No.', 7], ['الكود / Code', 18], ['اسم المادة / Material', 40], ['العدد المعدود / Qty', 14],
+      ['صورة المادة / Photo', 21], ['الكمية الدفترية / Book qty', 14], ['فرق الجرد / Difference', 13], ['الوحدة / Unit', 11],
+      ['الموقع / Location', 16], ['ملاحظات / Notes', 26], ['المستودع / Warehouse', 20], ['التاريخ / Date', 18]].map(([header, width]) => ({ header, width }));
+    const middle = { vertical: 'middle', horizontal: 'center', wrapText: true }, line = { style: 'thin', color: { argb: 'FFB9C2D4' } };
+    let embedded = 0, lost = 0;
+    for (const [n, i] of items.entries()) {
+      const d = new Date(i.updatedAt), diff = stockDiff(i);
+      const row = ws.addRow([n + 1, i.code, i.name || '', i.qty, '', i.bookQty, diff, i.unit || '', i.location || '', i.notes || '', whName,
+        new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()))]);
+      row.height = i.hasPhoto ? 96 : 24;
+      row.getCell(2).numFmt = '@'; row.getCell(12).numFmt = 'yyyy-mm-dd hh:mm';
+      if (i.hasPhoto) try {
+        const bitmap = await createImageBitmap(await store.getPhoto(i.id));
+        const k = Math.min(1, 480 / Math.max(bitmap.width, bitmap.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(bitmap.width * k); c.height = Math.round(bitmap.height * k);
+        const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+        x.drawImage(bitmap, 0, 0, c.width, c.height); bitmap.close && bitmap.close();
+        const jpeg = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('jpeg')), 'image/jpeg', .8));
+        const fit = Math.min(140 / c.width, 118 / c.height);
+        ws.addImage(wb.addImage({ buffer: await jpeg.arrayBuffer(), extension: 'jpeg' }),
+          { tl: { col: 4.04, row: n + 1.04 }, ext: { width: c.width * fit, height: c.height * fit }, editAs: 'oneCell' });
+        embedded++;
+      } catch (err) { console.error(err); lost++; row.getCell(5).value = t('photoLost'); }
+      progress(n + 1);
     }
-    return { images, skipped };
+    ws.eachRow((r, n) => r.eachCell({ includeEmpty: true }, c => {
+      c.alignment = middle; c.border = { top: line, bottom: line, left: line, right: line };
+      if (n === 1) { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF14532D' } }; }
+    }));
+    ws.getRow(1).height = 34; ws.autoFilter = 'A1:L1';
+    return { embedded, lost, bytes: await wb.xlsx.writeBuffer() };
   }
+  // An item that was typed but not saved would be missing from the file.
+  function unsavedOk() { return !$('fCode').value.trim() || !!state.editingId || window.confirm(t('unsavedItem')); }
   function download(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = filename;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   async function markExported() { await store.setKV('lastExportAt', Date.now()); checkReminder(); }
   // Always export what is actually saved in the store right now, never a stale in-memory list.
@@ -409,6 +471,7 @@
     return state.items;
   }
   $('exportCsvBtn').addEventListener('click', async () => {
+    if (!unsavedOk()) { switchTab('scan'); return; }
     const items = await freshItemsForExport();
     if (!items.length) { toast(t('emptyExport')); return; }
     download(new Blob(['\uFEFF' + toCSV(exportRows(items))], { type: 'text/csv;charset=utf-8' }), exportFilename('csv'));
@@ -416,17 +479,21 @@
     await markExported();
   });
   $('exportXlsxBtn').addEventListener('click', async () => {
-    const items = await freshItemsForExport();
-    if (!items.length) { toast(t('emptyExport')); return; }
-    const { images, skipped } = await collectExportImages(items);
-    const bytes = window.WSXlsx.writeXlsx(exportRows(items, true), 'الجرد', images,
-      { colWidths: [16, 16, 28, 14, 16, 12, 10, 16, 24, 12, 20] });
-    download(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), exportFilename('xlsx'));
-    let msg = t('exportedCount').replace('{n}', String(items.length));
-    if (images.length) msg += ' • ' + t('photosEmbedded').replace('{n}', String(images.length));
-    if (skipped) msg += ' • ' + t('photosSkipped').replace('{n}', String(skipped));
-    toast(msg);
-    await markExported();
+    if (!unsavedOk()) { switchTab('scan'); return; }
+    const btn = $('exportXlsxBtn');
+    btn.disabled = true;
+    try {
+      const items = await freshItemsForExport();
+      if (!items.length) { toast(t('emptyExport')); return; }
+      const { bytes, embedded, lost } = await buildWorkbook(items, n => { btn.textContent = n + ' / ' + items.length; });
+      download(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), exportFilename('xlsx'));
+      let msg = t('exportedCount').replace('{n}', String(items.length));
+      if (embedded) msg += ' • ' + t('photosEmbedded').replace('{n}', String(embedded));
+      if (lost) msg += ' • ' + t('photosSkipped').replace('{n}', String(lost));
+      toast(msg);
+      await markExported();
+    } catch (err) { console.error(err); toast(t('exportFailed')); }
+    finally { btn.disabled = false; btn.textContent = t('exportXlsx'); }
   });
 
   /* ---------- backup / restore (items + photos + catalogs) ---------- */

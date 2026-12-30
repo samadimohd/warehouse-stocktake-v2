@@ -162,3 +162,12 @@ test('xlsx without images has no drawing/media parts but keeps styles/docProps',
   assert.ok(!text.includes('drawing1.xml'), 'no drawing');
   assert.ok(text.includes('xl/styles.xml') && text.includes('docProps/core.xml'), 'styles + docProps still present');
 });
+
+test('list with title lines, a barcode column and a code column', () => {
+  const rows = [['تقرير الأصناف'], ['الباركود', 'رقم الصنف', 'اسم الصنف'], ['628100', '0451', 'كوع']];
+  const { entries } = core.rowsToCatalog(rows.slice(core.findHeaderRow(rows)));
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].code, '0451');
+  assert.equal(core.findInCatalog(entries, '628100').code, '0451');
+  assert.equal(core.findInCatalog(entries, '451').name, 'كوع');
+});
