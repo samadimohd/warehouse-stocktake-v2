@@ -19,14 +19,16 @@ python3 -m http.server 8000
 
 ## النشر على GitHub Pages
 
-النشر آلي عبر GitHub Actions (`.github/workflows/pages.yml`): عند كل دفع إلى
-فرع `main` تُولَّد أيقونات PNG بـ `tools/generate_icons.py` (المستودع نفسه
-يحمل ملفات نصية فقط) ثم يُنشر الموقع على GitHub Pages.
+الموقع منشور على GitHub Pages من فرع `main` (الجذر) في مستودع
+`samadimohd/warehouse-stocktake-v2`، ورابط المشاركة:
+https://samadimohd.github.io/warehouse-stocktake-v2/
 
-1. ادفع محتويات هذا المجلد إلى فرع `main` في مستودع GitHub.
-2. انتظر نجاح مهمة **Deploy GitHub Pages** في تبويب Actions.
-3. افتح الرابط المنشور على الجوال، ثم «إضافة إلى الشاشة الرئيسية» لتثبيته كتطبيق.
-4. عند كل تحديث للملفات: ارفع رقم `CACHE_VERSION` في `sw.js` حتى يصل التحديث للأجهزة.
+أيقونات PNG موجودة في جذر المستودع، ويمكن إعادة توليدها في أي وقت بـ
+`python3 tools/generate_icons.py`.
+
+1. عند تحديث البرنامج: ادفع الملفات المعدّلة إلى فرع `main`.
+2. ارفع رقم `CACHE_VERSION` في `sw.js` قبل الدفع حتى يصل التحديث للأجهزة.
+3. افتح الرابط المنشور على الجوال للتأكد، ثم شاركه مع أمناء المستودعات.
 
 ## المشاركة مع أمناء المستودعات (اختصار على الجوال)
 
