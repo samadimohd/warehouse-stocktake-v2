@@ -40,6 +40,8 @@
       shareFailed: 'تعذّرت المشاركة والنسخ تلقائيًا — انسخ هذا الرابط يدويًا:',
       emptyExport: 'لا توجد مواد محفوظة في هذا المستودع بعد — احفظ مادة أولًا ثم صدّر.',
       exportedCount: 'تم تصدير الملف وفيه {n} مادة',
+      photosEmbedded: 'وفيه {n} صورة مادة',
+      photosSkipped: 'تعذّر تضمين {n} صورة (صيغة غير مدعومة) — الصور محفوظة في النسخة الاحتياطية JSON',
     },
     en: {
       appTitle: 'Warehouse Stocktake', tabScan: 'Scan & Enter', tabItems: 'Items', tabSettings: 'Settings',
@@ -79,6 +81,8 @@
       shareFailed: 'Sharing and copying failed — copy this link manually:',
       emptyExport: 'No saved items in this warehouse yet — save an item first, then export.',
       exportedCount: 'Exported file with {n} items',
+      photosEmbedded: 'with {n} item photos',
+      photosSkipped: '{n} photos could not be embedded (unsupported format) — they are in the JSON backup',
     },
   };
   root.WSI18n = { dict, t(lang, key) { return (dict[lang] && dict[lang][key]) || dict.ar[key] || key; } };

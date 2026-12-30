@@ -164,6 +164,15 @@
     if (!item || item.bookQty == null || item.qty == null) return null;
     return item.qty - item.bookQty;
   }
+  // Unique, timestamped export name (local time) so a new export is never
+  // confused with an older file of the same name in the phone's Downloads.
+  function exportFilename(ext, date) {
+    const d = date instanceof Date && !isNaN(date) ? date : new Date();
+    const p = n => String(n).padStart(2, '0');
+    return 'stocktake-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate())
+      + '-' + p(d.getHours()) + p(d.getMinutes()) + '.' + String(ext || 'xlsx').replace(/^\./, '');
+  }
   return { LIMITS, clean, fold, matchesQuery, parseCodeName, stripLeadingZeros, findInCatalog,
-    findDuplicates, matchColumns, rowsToCatalog, parseCSV, toCSV, parseQty, validateQty, validateItem, stockDiff };
+    findDuplicates, matchColumns, rowsToCatalog, parseCSV, toCSV, parseQty, validateQty, validateItem, stockDiff,
+    exportFilename };
 });

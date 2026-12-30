@@ -1,7 +1,7 @@
 /* Warehouse Stocktake v2 — vanilla JS. User data is only ever rendered via textContent. */
 (function () {
   'use strict';
-  const { LIMITS, clean, matchesQuery, parseCodeName, findInCatalog, rowsToCatalog, parseCSV, toCSV, validateItem, stockDiff } = window.WSCore;
+  const { LIMITS, clean, matchesQuery, parseCodeName, findInCatalog, rowsToCatalog, parseCSV, toCSV, validateItem, stockDiff, exportFilename } = window.WSCore;
   const store = window.WSStore;
   const $ = id => document.getElementById(id);
   const t = key => window.WSI18n.t(state.lang, key);
@@ -351,13 +351,48 @@
   });
 
   /* ---------- export ---------- */
-  function exportRows(items) {
+  // Excel gets one extra final column «صورة المادة» where each item's photo is
+  // embedded (anchored to that cell); CSV cannot carry photos and is unchanged.
+  const PHOTO_COL = 11; // 1-based sheet column of «صورة المادة»
+  function exportRows(items, withPhotoColumn) {
     const whName = (state.warehouses.find(w => w.id === state.warehouseId) || {}).name || '';
     const header = ['المستودع', 'الكود', 'اسم المادة', 'العدد المعدود', 'الكمية الدفترية', 'فرق الجرد', 'الوحدة', 'الموقع/الرف', 'ملاحظات', 'يوجد صورة'];
-    const rows = items.map(i => [whName, i.code, i.name || '', i.qty,
-      i.bookQty != null ? i.bookQty : '', stockDiff(i) != null ? stockDiff(i) : '',
-      i.unit || '', i.location || '', i.notes || '', i.hasPhoto ? 'نعم' : 'لا']);
+    if (withPhotoColumn) header.push('صورة المادة');
+    const rows = items.map(i => {
+      const row = [whName, i.code, i.name || '', i.qty,
+        i.bookQty != null ? i.bookQty : '', stockDiff(i) != null ? stockDiff(i) : '',
+        i.unit || '', i.location || '', i.notes || '', i.hasPhoto ? 'نعم' : 'لا'];
+      if (withPhotoColumn) row.push('');
+      return row;
+    });
     return [header, ...rows];
+  }
+  // Fit the photo inside the «صورة المادة» cell (~120x110px), keeping aspect.
+  async function photoSizePx(blob) {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      const scale = Math.min(120 / bitmap.width, 110 / bitmap.height, 1);
+      const size = { widthPx: Math.max(1, Math.round(bitmap.width * scale)),
+        heightPx: Math.max(1, Math.round(bitmap.height * scale)) };
+      if (bitmap.close) bitmap.close();
+      return size;
+    } catch (err) { return { widthPx: 110, heightPx: 110 }; }
+  }
+  async function collectExportImages(items) {
+    const images = []; let skipped = 0;
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
+      if (!item.hasPhoto) continue;
+      const blob = await store.getPhoto(item.id).catch(() => null);
+      const ext = blob && blob.type === 'image/jpeg' ? 'jpg'
+        : blob && blob.type === 'image/png' ? 'png' : null;
+      if (!blob || !ext) { skipped++; continue; }
+      const size = await photoSizePx(blob);
+      images.push({ row: idx + 2, col: PHOTO_COL, ext,
+        data: new Uint8Array(await blob.arrayBuffer()),
+        widthPx: size.widthPx, heightPx: size.heightPx });
+    }
+    return { images, skipped };
   }
   function download(blob, filename) {
     const url = URL.createObjectURL(blob);
@@ -376,16 +411,21 @@
   $('exportCsvBtn').addEventListener('click', async () => {
     const items = await freshItemsForExport();
     if (!items.length) { toast(t('emptyExport')); return; }
-    download(new Blob(['\uFEFF' + toCSV(exportRows(items))], { type: 'text/csv;charset=utf-8' }), 'stocktake.csv');
+    download(new Blob(['\uFEFF' + toCSV(exportRows(items))], { type: 'text/csv;charset=utf-8' }), exportFilename('csv'));
     toast(t('exportedCount').replace('{n}', String(items.length)));
     await markExported();
   });
   $('exportXlsxBtn').addEventListener('click', async () => {
     const items = await freshItemsForExport();
     if (!items.length) { toast(t('emptyExport')); return; }
-    const bytes = window.WSXlsx.writeXlsx(exportRows(items), 'الجرد');
-    download(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'stocktake.xlsx');
-    toast(t('exportedCount').replace('{n}', String(items.length)));
+    const { images, skipped } = await collectExportImages(items);
+    const bytes = window.WSXlsx.writeXlsx(exportRows(items, true), 'الجرد', images,
+      { colWidths: [16, 16, 28, 14, 16, 12, 10, 16, 24, 12, 20] });
+    download(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), exportFilename('xlsx'));
+    let msg = t('exportedCount').replace('{n}', String(items.length));
+    if (images.length) msg += ' • ' + t('photosEmbedded').replace('{n}', String(images.length));
+    if (skipped) msg += ' • ' + t('photosSkipped').replace('{n}', String(skipped));
+    toast(msg);
     await markExported();
   });
 

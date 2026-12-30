@@ -1,6 +1,6 @@
 /* Service Worker — app shell only is precached (no heavy libraries; there are none).
    Bump CACHE_VERSION on every release. Same-origin GETs are cached at first use. */
-const CACHE_VERSION = 'v2-2';
+const CACHE_VERSION = 'v2-3';
 const CACHE_NAME = 'warehouse-stocktake-' + CACHE_VERSION;
 const SHELL = ['./', 'index.html', 'style.css', 'core.js', 'xlsx.js', 'i18n.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
