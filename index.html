@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<meta name="description" content="جرد المستودع بالصور: مسح باركود، إدخال العدد، وتصدير Excel — يعمل دون اتصال بعد أول فتح.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="الجرد">
+<title>جرد المستودع</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 data-i18n="appTitle">جرد المستودع</h1>
+  <label class="wh-label"><span data-i18n="warehouse">المستودع</span>
+    <select id="warehouseSelect" aria-label="warehouse"></select>
+  </label>
+</header>
+
+<div id="reminder" class="banner" hidden></div>
+<div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+<nav role="tablist" aria-label="main">
+  <button role="tab" id="tab-btn-scan" aria-controls="tab-scan" aria-selected="true" data-tab="scan" data-i18n="tabScan">مسح وإدخال</button>
+  <button role="tab" id="tab-btn-items" aria-controls="tab-items" aria-selected="false" tabindex="-1" data-tab="items" data-i18n="tabItems">المواد</button>
+  <button role="tab" id="tab-btn-settings" aria-controls="tab-settings" aria-selected="false" tabindex="-1" data-tab="settings" data-i18n="tabSettings">الإعدادات</button>
+</nav>
+
+<main>
+<section id="tab-scan" role="tabpanel" aria-labelledby="tab-btn-scan">
+  <p class="hint" data-i18n="scanHint"></p>
+  <video id="camera" playsinline muted hidden></video>
+  <div class="row">
+    <button id="startCameraBtn" type="button" data-i18n="startCamera"></button>
+    <button id="stopCameraBtn" type="button" data-i18n="stopCamera" hidden></button>
+    <label class="file-btn"><span data-i18n="codeFromImage"></span>
+      <input id="barcodeImageInput" type="file" accept="image/*" hidden>
+    </label>
+  </div>
+  <div class="row">
+    <input id="manualCode" type="text" inputmode="text" maxlength="64" data-i18n-ph="manualCode" autocomplete="off">
+    <button id="lookupBtn" type="button" data-i18n="lookup"></button>
+  </div>
+  <p id="scanStatus" class="status" role="status" aria-live="polite"></p>
+
+  <form id="itemForm" novalidate>
+    <h2 id="formTitle" data-i18n="tabScan"></h2>
+    <label><span data-i18n="code"></span><input id="fCode" maxlength="64" required autocomplete="off"></label>
+    <label><span data-i18n="name"></span><input id="fName" maxlength="200" autocomplete="off"></label>
+    <div class="grid2">
+      <label><span data-i18n="qty"></span><input id="fQty" type="number" min="0" max="1000000000" step="any" required></label>
+      <label><span data-i18n="bookQty"></span><input id="fBookQty" type="number" min="0" max="1000000000" step="any"></label>
+      <label><span data-i18n="unit"></span><input id="fUnit" maxlength="32"></label>
+      <label><span data-i18n="location"></span><input id="fLocation" maxlength="64"></label>
+    </div>
+    <label><span data-i18n="notes"></span><textarea id="fNotes" maxlength="500" rows="2"></textarea></label>
+    <label><span data-i18n="photo"></span>
+      <span class="file-btn"><span data-i18n="takePhoto"></span>
+        <input id="fPhoto" type="file" accept="image/*" capture="environment" hidden>
+      </span>
+    </label>
+    <img id="photoPreview" alt="" hidden>
+    <p id="formError" class="error" role="alert"></p>
+    <p class="hint" data-i18n="cancelHint"></p>
+    <div class="row">
+      <button id="saveBtn" type="submit" class="primary" data-i18n="save"></button>
+      <button id="cancelBtn" type="button" data-i18n="cancel"></button>
+    </div>
+  </form>
+</section>
+
+<section id="tab-items" role="tabpanel" aria-labelledby="tab-btn-items" hidden>
+  <input id="searchInput" type="search" data-i18n-ph="search" autocomplete="off">
+  <p><span id="itemsCount">0</span> <span data-i18n="itemsCount"></span></p>
+  <div class="row">
+    <button id="exportXlsxBtn" type="button" class="primary" data-i18n="exportXlsx"></button>
+    <button id="exportCsvBtn" type="button" data-i18n="exportCsv"></button>
+  </div>
+  <ul id="itemsList"></ul>
+  <p id="noItems" class="hint" data-i18n="noItems" hidden></p>
+</section>
+
+<section id="tab-settings" role="tabpanel" aria-labelledby="tab-btn-settings" hidden>
+  <h2 data-i18n="installTitle"></h2>
+  <p class="hint" data-i18n="installHint"></p>
+  <div class="row">
+    <button id="installBtn" type="button" class="primary" data-i18n="installApp" hidden></button>
+    <button id="shareBtn" type="button" data-i18n="shareApp"></button>
+  </div>
+  <p id="installHelpAndroid" class="hint" data-i18n="installHelpAndroid"></p>
+  <p id="installHelpIos" class="hint" data-i18n="installHelpIos"></p>
+  <p id="installedMsg" class="status" data-i18n="alreadyInstalled" hidden></p>
+  <p id="shareStatus" class="status" role="status" aria-live="polite"></p>
+
+  <h2 data-i18n="warehouse"></h2>
+  <div class="row">
+    <input id="newWarehouseName" maxlength="64" data-i18n-ph="warehouseName">
+    <button id="addWarehouseBtn" type="button" data-i18n="addWarehouse"></button>
+  </div>
+  <p id="warehouseError" class="error" role="alert"></p>
+
+  <h2 data-i18n="importCatalog"></h2>
+  <p><span id="catalogCount">0</span> <span data-i18n="catalogInfo"></span></p>
+  <label class="file-btn"><span data-i18n="importCatalog"></span>
+    <input id="catalogFile" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+  </label>
+  <p id="importStatus" class="status" role="status" aria-live="polite"></p>
+
+  <h2 data-i18n="backup"></h2>
+  <div class="row">
+    <button id="exportBackupBtn" type="button" class="primary" data-i18n="exportBackup"></button>
+    <label class="file-btn"><span data-i18n="importBackup"></span>
+      <input id="backupFile" type="file" accept=".json,application/json" hidden>
+    </label>
+  </div>
+  <p id="backupStatus" class="status" role="status" aria-live="polite"></p>
+
+  <h2 data-i18n="storage"></h2>
+  <p id="storageInfo" class="status"></p>
+  <p id="persistInfo" class="status"></p>
+
+  <h2 data-i18n="language"></h2>
+  <div class="row">
+    <button id="langArBtn" type="button">العربية</button>
+    <button id="langEnBtn" type="button">English</button>
+  </div>
+</section>
+</main>
+
+<script src="core.js"></script>
+<script src="xlsx.js"></script>
+<script src="i18n.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
